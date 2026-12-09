@@ -29,7 +29,7 @@ class CandidateWorkflowTests(unittest.TestCase):
         guard = self.steps[0]
         self.assertTrue(guard.startswith('Refuse to run outside the approved repository and ref'))
         for fragment in ('"$EVENT" != "workflow_dispatch"',
-                         '"$REF" != "refs/heads/hermes/v1-candidate-ci"',
+                         '"$REF" != "refs/heads/main"',
                          '"$REPOSITORY" = "zaixi/hermes-auto-build"'):
             self.assertIn(fragment, guard)
         self.assertEqual(guard.count('exit 1'), 3)
@@ -48,14 +48,15 @@ class CandidateWorkflowTests(unittest.TestCase):
         self.assertEqual(self.steps[2].split('\n', 1)[1],
                          '        id: candidate\n        env:\n'
                          '          BASE_TAG: ${{ inputs.base_tag }}\n'
+                         '          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}\n'
                          '        run: python3 scripts/candidate_image_ref.py')
         self.assertEqual([step.split('\n', 1)[1] for step in self.steps[3:8]], [
             f'        run: python3 -m unittest discover -s tests -p {gate} -v' for gate in GATES
         ])
         self.assertEqual(self.steps[9].split('        with:\n')[1],
-                         '          registry: ghcr.io\n'
-                         '          username: ${{ github.actor }}\n'
-                         '          password: ${{ secrets.GITHUB_TOKEN }}')
+                         '          registry: docker.io\n'
+                         '          username: ${{ secrets.DOCKERHUB_USERNAME }}\n'
+                         '          password: ${{ secrets.DOCKERHUB_TOKEN }}')
         self.assertEqual(self.steps[10].split('        with:\n')[1].splitlines(), [
             '          context: .', '          file: ./Dockerfile',
             '          platforms: linux/amd64', '          pull: true', '          no-cache: true',
@@ -69,10 +70,10 @@ class CandidateWorkflowTests(unittest.TestCase):
         self.assertNotRegex(self.publish, r'(?m)^ {8}(?:if|continue-on-error):')
         self.assertNotRegex(self.workflow, r'(?m)^\s*(?:environment|secrets|secret-envs|secret-files):')
 
-    def test_only_repository_read_and_package_write_are_granted(self):
+    def test_only_repository_read_is_granted(self):
         self.assertEqual(re.findall(r'(?m)^permissions:.*$', self.header), ['permissions: {}'])
         self.assertEqual(re.findall(r'^    permissions:\n((?:      .*\n)+)', self.preamble,
-                                    re.MULTILINE), ['      contents: read\n      packages: write\n'])
+                                    re.MULTILINE), ['      contents: read\n'])
 
 
 if __name__ == '__main__':

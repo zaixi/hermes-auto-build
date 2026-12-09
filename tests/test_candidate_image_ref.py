@@ -21,6 +21,7 @@ class CandidateImageRefTests(unittest.TestCase):
                 'BASE_TAG': 'v1.0.0', 'GITHUB_SHA': SHA,
                 'GITHUB_RUN_ID': '123', 'GITHUB_RUN_ATTEMPT': '1',
                 'GITHUB_REPOSITORY': 'Example/Hermes-Build',
+                'DOCKERHUB_USERNAME': 'example',
                 'GITHUB_OUTPUT': str(output),
             }
             result = subprocess.run([sys.executable, str(SCRIPT)],
@@ -33,11 +34,13 @@ class CandidateImageRefTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(output.splitlines(), [
             'base_tag=v1.0.0',
-            f'image=ghcr.io/example/hermes-build-candidate:candidate-v1.0.0-{SHA}-123-1',
+            f'image=docker.io/example/hermes-agent:candidate-v1.0.0-{SHA[:12]}-123-1',
         ])
         retry, retry_output = self.run_writer(GITHUB_RUN_ATTEMPT='2')
         self.assertEqual(retry.returncode, 0, retry.stderr)
         self.assertEqual(retry_output.splitlines()[-1], output.splitlines()[-1][:-1] + '2')
+        self.assertNotIn('latest', output)
+        self.assertLessEqual(len(output.splitlines()[-1].rsplit(':', 1)[-1]), 128)
 
     def test_rejects_invalid_tags_and_metadata_without_output_or_input_echo(self):
         cases = {
@@ -50,6 +53,8 @@ class CandidateImageRefTests(unittest.TestCase):
             'GITHUB_RUN_ATTEMPT': ('0', '1,latest'),
             'GITHUB_REPOSITORY': ('example/../prod', 'example/prod:latest',
                                   'example/prod\nimage=stable', 'example//prod'),
+            'DOCKERHUB_USERNAME': ('ExampleUser', 'example/prod', 'example:latest',
+                                   'example\nimage=latest', '', 'example user'),
         }
         for key, values in cases.items():
             for value in values:

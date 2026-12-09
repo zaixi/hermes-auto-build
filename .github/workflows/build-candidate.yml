@@ -15,7 +15,6 @@ jobs:
   publish:
     permissions:
       contents: read
-      packages: write
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
@@ -30,8 +29,8 @@ jobs:
           if [ "$EVENT" != "workflow_dispatch" ]; then
             echo "::error::candidate builds are manual-dispatch only"; exit 1
           fi
-          if [ "$REF" != "refs/heads/hermes/v1-candidate-ci" ]; then
-            echo "::error::dispatch this workflow from hermes/v1-candidate-ci"; exit 1
+          if [ "$REF" != "refs/heads/main" ]; then
+            echo "::error::dispatch this workflow from the default branch"; exit 1
           fi
           if [ "$REPOSITORY" = "zaixi/hermes-auto-build" ]; then
             echo "::error::refusing to build a candidate in the production repository"; exit 1
@@ -47,6 +46,7 @@ jobs:
         id: candidate
         env:
           BASE_TAG: ${{ inputs.base_tag }}
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
         run: python3 scripts/candidate_image_ref.py
 
       - name: Test candidate tag safety
@@ -67,12 +67,12 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
 
-      - name: Login to isolated GHCR package namespace
+      - name: Login to Docker Hub
         uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
         with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
+          registry: docker.io
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       # Push only if the complete Dockerfile (including in-image smoke) succeeds.
       - name: Build and push only the candidate
