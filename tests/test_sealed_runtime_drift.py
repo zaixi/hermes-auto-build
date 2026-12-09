@@ -119,14 +119,32 @@ class SealedRuntimeDriftTests(unittest.TestCase):
         (self.root / ".git").mkdir()
         self.assertIn("venv", self.engine.drift())
 
-    def test_runtime_selection_keeps_plugin_union_and_detects_edits(self):
+    def record_runtime_selection(self):
         from pm.lock import Facts
         stamp = self.package.expected_stamp(self.extras, plugin_dirs=[self.plugin])
         Facts(self.runtime).record_state("venv", stamp, self.extras,
                                         environment=self.root / ".venv")
+
+    def test_runtime_selection_detects_changes_to_plugin_dependencies(self):
+        self.record_runtime_selection()
         self.assertIsNone(self.verdict())
-        (self.plugin / "code.py").write_text("changed = True\n")
-        self.assertIn("venv: out of sync", self.verdict())
+        self.assertTrue(self.engine.venv_is_current())
+        # v1.0.0 shares metadata-only members by dependency inputs. An
+        # arbitrary code file in such a member does not reach the lock.
+        (self.plugin / "pyproject.toml").write_text(
+            '[project]\nname="example-plugin"\nversion="1.0"\ndependencies=["httpx>=0.28"]\n')
+        self.assertFalse(self.engine.venv_is_current())
+        self.assertIn("venv: out of sync", self.verdict() or "")
+
+    def test_runtime_selection_detects_source_edits_to_packaged_plugins(self):
+        with (self.plugin / "pyproject.toml").open("a") as project:
+            project.write('\n[build-system]\nrequires=["setuptools"]\nbuild-backend="setuptools.build_meta"\n')
+        code = self.plugin / "code.py"
+        code.write_text("VALUE = 1\n")
+        self.record_runtime_selection()
+        self.assertIsNone(self.verdict())
+        code.write_text("VALUE = 2\n")
+        self.assertIn("venv: out of sync", self.verdict() or "")
 
     def test_invalid_runtime_selection_is_not_hidden(self):
         self.runtime.write_text("not json")
@@ -142,11 +160,11 @@ class SealedRuntimeDriftTests(unittest.TestCase):
         # Package interface. Only paths/install state belong to this fixture.
         upstream_lock = Lockfile(SOURCE / "pm/lock.json")
         lock_path = self.root / "tool-lock.json"
-        # Python is optional upstream; pnpm is a required tool, so its
-        # absence must remain visible without overriding package policy.
-        lock_path.write_text(json.dumps({"schema": 1, "packages": {"pnpm": {
-            "version": upstream_lock.version("pnpm"),
-            "artifacts": upstream_lock.pinned_artifacts("pnpm"),
+        # Node is a required runtime tool on both PM releases. pnpm is
+        # absent on older PM and build-only in v1.0.0's sealed installs.
+        lock_path.write_text(json.dumps({"schema": 1, "packages": {"node": {
+            "version": upstream_lock.version("node"),
+            "artifacts": upstream_lock.pinned_artifacts("node"),
         }}}))
         store = self.root / "tool-store"
         writable_store = self.root / "writable-tools"
@@ -157,15 +175,15 @@ class SealedRuntimeDriftTests(unittest.TestCase):
              patch("pm.paths.writable_store_root", return_value=writable_store), \
              patch.object(self.engine, "_lockfile", _lockfile), \
              patch.object(self.engine, "get_package", get_package):
-            self.assertIsInstance(self.engine.get_package("pnpm"), Package)
+            self.assertIsInstance(self.engine.get_package("node"), Package)
             lockfile = self.engine._lockfile()
             self.assertIsInstance(lockfile, Lockfile)
-            self.assertEqual(lockfile.names(), ["pnpm"])
-            self.assertIsNotNone(lockfile.version("pnpm"))
-            self.assertTrue(lockfile.artifacts("pnpm", self.engine.current_target()))
+            self.assertEqual(lockfile.names(), ["node"])
+            self.assertIsNotNone(lockfile.version("node"))
+            self.assertTrue(lockfile.artifacts("node", self.engine.current_target()))
             before = {str(p.relative_to(self.root)): p.read_bytes()
                       for p in self.root.rglob("*") if p.is_file()}
-            self.assertIn("pnpm: not installed or outdated", self.verdict())
+            self.assertIn("node: not installed or outdated", self.verdict() or "")
             self.assertEqual(before, {str(p.relative_to(self.root)): p.read_bytes()
                                       for p in self.root.rglob("*") if p.is_file()})
 
