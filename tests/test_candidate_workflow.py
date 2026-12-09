@@ -30,7 +30,7 @@ class CandidateWorkflowTests(unittest.TestCase):
         self.assertTrue(guard.startswith('Refuse to run outside the approved repository and ref'))
         for fragment in ('"$EVENT" != "workflow_dispatch"',
                          '"$REF" != "refs/heads/main"',
-                         '"$REPOSITORY" = "zaixi/hermes-auto-build"'):
+                         '"$REPOSITORY" != "zaixi/hermes-auto-build"'):
             self.assertIn(fragment, guard)
         self.assertEqual(guard.count('exit 1'), 3)
         self.assertNotRegex(self.publish, r'(?m)^ {0,2}\S')

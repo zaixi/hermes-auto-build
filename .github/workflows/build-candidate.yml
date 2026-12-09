@@ -32,8 +32,8 @@ jobs:
           if [ "$REF" != "refs/heads/main" ]; then
             echo "::error::dispatch this workflow from the default branch"; exit 1
           fi
-          if [ "$REPOSITORY" = "zaixi/hermes-auto-build" ]; then
-            echo "::error::refusing to build a candidate in the production repository"; exit 1
+          if [ "$REPOSITORY" != "zaixi/hermes-auto-build" ]; then
+            echo "::error::dispatch this workflow from zaixi/hermes-auto-build"; exit 1
           fi
 
       - name: Checkout dispatched commit
