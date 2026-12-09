@@ -36,7 +36,11 @@ RUN apt-get update && \
 # build it here; do not assume the base interpreter remains Python 3.13.
 COPY requirements-custom.txt /opt/hermes/requirements-custom.txt
 COPY scripts/install_image_dependencies.py /tmp/install_image_dependencies.py
-RUN if [ -x /usr/local/bin/python3 ]; then \
+# A slow build network must not turn a healthy dependency set into a failed
+# image. uv's 60s default and parallel downloads are too aggressive for a
+# small NAS line; these knobs only bound retries, not what gets installed.
+RUN export UV_HTTP_TIMEOUT=900 UV_CONCURRENT_DOWNLOADS=2 && \
+    if [ -x /usr/local/bin/python3 ]; then \
         build_python=/usr/local/bin/python3; \
     else build_python=python3; fi && \
     "$build_python" /tmp/install_image_dependencies.py \
