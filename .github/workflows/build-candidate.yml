@@ -1,0 +1,91 @@
+name: Build Hermes candidate image
+
+on:
+  workflow_dispatch:
+    inputs:
+      base_tag:
+        description: 'Exact upstream release tag (for example v1.0.0)'
+        type: string
+        required: true
+        default: v1.0.0
+
+permissions: {}
+
+jobs:
+  publish:
+    permissions:
+      contents: read
+      packages: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      # A job-level `if` would report the skipped run as success. Fail loudly instead.
+      - name: Refuse to run outside the approved repository and ref
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          set -eu
+          if [ "$EVENT" != "workflow_dispatch" ]; then
+            echo "::error::candidate builds are manual-dispatch only"; exit 1
+          fi
+          if [ "$REF" != "refs/heads/hermes/v1-candidate-ci" ]; then
+            echo "::error::dispatch this workflow from hermes/v1-candidate-ci"; exit 1
+          fi
+          if [ "$REPOSITORY" = "zaixi/hermes-auto-build" ]; then
+            echo "::error::refusing to build a candidate in the production repository"; exit 1
+          fi
+
+      - name: Checkout dispatched commit
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Validate and derive the only publishable image reference
+        id: candidate
+        env:
+          BASE_TAG: ${{ inputs.base_tag }}
+        run: python3 scripts/candidate_image_ref.py
+
+      - name: Test candidate tag safety
+        run: python3 -m unittest discover -s tests -p test_candidate_image_ref.py -v
+
+      - name: Test candidate workflow contract
+        run: python3 -m unittest discover -s tests -p test_candidate_workflow.py -v
+
+      - name: Test image dependency assembly
+        run: python3 -m unittest discover -s tests -p test_image_dependencies.py -v
+
+      - name: Test browser markers and CLI contract
+        run: python3 -m unittest discover -s tests -p test_image_tools.py -v
+
+      - name: Test sealed PM behavior-first patch gate
+        run: python3 -m unittest discover -s tests -p test_sealed_drift_gate.py -v
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+
+      - name: Login to isolated GHCR package namespace
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Push only if the complete Dockerfile (including in-image smoke) succeeds.
+      - name: Build and push only the candidate
+        uses: docker/build-push-action@ca052bb54ab0790a636c9b5f226502c73d547a25 # v5
+        with:
+          context: .
+          file: ./Dockerfile
+          platforms: linux/amd64
+          pull: true
+          no-cache: true
+          build-args: BASE_TAG=${{ steps.candidate.outputs.base_tag }}
+          push: true
+          tags: ${{ steps.candidate.outputs.image }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}

@@ -151,8 +151,13 @@ class ImageToolTests(unittest.TestCase):
         self.assertNotIn("agent-browser install", dockerfile)
         self.assertIn("AGENT_BROWSER_EXECUTABLE_PATH=/usr/local/bin/hermes-chromium", dockerfile)
         self.assertIn("image_browser.py", dockerfile)
-        workflow = (ROOT / ".github/workflows/build.yml").read_text()
-        self.assertIn("test_image_tools.py", workflow)
+        workflows = ROOT / ".github/workflows"
+        image_builds = [workflows / name for name in ("build.yml", "build-candidate.yml")
+                        if (workflows / name).is_file()]
+        self.assertTrue(image_builds, "no Hermes image build workflow")
+        for workflow in image_builds:
+            with self.subTest(workflow=workflow.name):
+                self.assertIn("test_image_tools.py", workflow.read_text())
 
     def test_smoke_checks_cli_and_browser_as_part_of_build_verification(self):
         smoke = (ROOT / "scripts/verify_image_dependencies.py").read_text()
