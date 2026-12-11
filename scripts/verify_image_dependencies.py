@@ -3,7 +3,7 @@ from importlib import import_module, metadata
 from io import BytesIO
 from pathlib import Path
 import argparse
-import os
+import json
 import shutil
 import subprocess
 import tempfile
@@ -11,14 +11,14 @@ from install_image_dependencies import feature_requirements
 
 
 def verify_cli_tools() -> None:
-    for command in ("agent-browser", "lark-cli"):
-        if not shutil.which(command):
-            raise RuntimeError(f"Missing runtime CLI on PATH: {command}")
-        subprocess.run([command, "--version"], check=True, timeout=30, cwd="/")
+    if shutil.which("agent-browser") or Path("/usr/local/lib/node_modules/agent-browser").exists():
+        raise RuntimeError("Unexpected legacy CLI: agent-browser")
+    if not shutil.which("lark-cli"):
+        raise RuntimeError("Missing runtime CLI on PATH: lark-cli")
     # Keep upstream shim precedence in regular shells and the terminal tool's
     # login shell; both must still discover the report-processing packages.
     shell_check = (
-        "set -e; agent-browser --version; lark-cli --version; "
+        "set -e; if command -v agent-browser >/dev/null; then exit 1; fi; lark-cli --version; "
         "python -c 'import pandas, openpyxl'; "
         "if [ -x /opt/hermes/bin/hermes ]; then "
         'test "$(command -v hermes)" = /opt/hermes/bin/hermes; fi'
@@ -26,27 +26,22 @@ def verify_cli_tools() -> None:
     for mode in ("-c", "-lc"):
         subprocess.run(["/bin/sh", mode, shell_check],
                        check=True, timeout=30, cwd="/")
-    browser = os.environ.get("AGENT_BROWSER_EXECUTABLE_PATH")
-    if not browser or not os.access(browser, os.X_OK):
-        raise RuntimeError("Missing executable AGENT_BROWSER_EXECUTABLE_PATH")
-    subprocess.run([browser, "--version"], check=True, timeout=30, cwd="/")
-    # Exercise the CLI's actual browser launch under the runtime UID. The
-    # local data URL needs no network, accounts, API keys or external service.
-    # BuildKit on hosted runners cannot provide Chrome's userns sandbox.
-    # Disable it only for this offline data-URL smoke, never in image ENV or
-    # the runtime browser configuration. Pass identical flags on cleanup too.
-    command = ["agent-browser", "--session", f"image-smoke-{os.getpid()}",
-               "--args", "--no-sandbox"]
+    subprocess.run(["/usr/local/bin/hermes-chromium", "--version"], check=True, timeout=30, cwd="/")
+    print("Legacy CLI absent; lark-cli, Chromium and login-shell PATH OK", flush=True)
+
+
+def verify_browser() -> None:
+    # Run the real Hermes entry point under the runtime UID, with the Dockerfile's
+    # disposable HOME/HERMES_HOME/XDG paths. No accounts or network are needed.
+    browser = import_module("tools.browser_use_cli")
+    code = 'new_tab("data:text/html,%3Ctitle%3Ehermes-image-smoke%3C/title%3E")\nprint(js("document.title"))'
     try:
-        subprocess.run(command + ["open", "data:text/html,<title>hermes-image-smoke</title>"],
-                       check=True, timeout=60, cwd="/")
-        result = subprocess.run(command + ["get", "title"], check=True,
-                                capture_output=True, text=True, timeout=30, cwd="/")
-        if "hermes-image-smoke" not in result.stdout:
-            raise RuntimeError(f"Browser smoke returned unexpected title: {result.stdout!r}")
+        result = json.loads(browser.browser_exec(code, timeout_s=60))
+        if result.get("success") is not True or result.get("output", "").strip() != "hermes-image-smoke":
+            raise RuntimeError(f"browser_exec smoke failed: {result!r}")
     finally:
-        subprocess.run(command + ["close"], check=True, timeout=30, cwd="/")
-    print("Runtime CLI, login-shell PATH and browser launch OK", flush=True)
+        browser.stop_harness_daemons()
+    print("Hermes browser_exec local Chromium page title OK", flush=True)
 
 
 def verify_pm_runtime_tools() -> None:
@@ -72,6 +67,7 @@ def main() -> int:
     args = parser.parse_args()
 
     verify_cli_tools()
+    verify_browser()
 
     custom = args.requirements or args.source / "requirements-custom.txt"
     specifications = [line.strip() for line in custom.read_text().splitlines()

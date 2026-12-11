@@ -35,7 +35,9 @@ Python 自定义包维护在 [`requirements-custom.txt`](./requirements-custom.t
 
 ### 3.1 XDG 运行时目录所有权契约
 
-`XDG_RUNTIME_DIR` 由上游基座声明为 `/tmp/hermes-runtime`，本镜像不重复声明。启动脚本只接管属主为 root 或重映射后 hermes 的目录，因此构建期必须留下**空的、root:root 0700** 的种子：任何被构建期 hermes UID（基础镜像默认 10000，非 0）写入过的树都会在生产 `HERMES_UID=1000` 下被拒绝，导致 `agent-browser` 报 socket directory 不可写。两项 smoke 因此统一走私有目录 `/tmp/image-smoke-home/runtime`，构建末尾重建种子并用 `stat` 自证 `0:0 700` 且目录为空。基座若改动该路径，构建会带诊断信息明确失败，而不是由 root 删除未知目录；改这一行时必须保留固定值断言、符号链接拒绝、空目录校验和末尾自证。
+镜像不安装独立的 `agent-browser` npm CLI；保留 `lark-cli` 和 Chromium。构建用 Hermes 自带的 `browser_exec` 打开离线页面并核对标题，同时验证旧 CLI 不在镜像的运行路径上。
+
+`XDG_RUNTIME_DIR` 由上游基座声明为 `/tmp/hermes-runtime`，本镜像不重复声明。启动脚本只接管属主为 root 或重映射后 hermes 的目录，因此构建期必须留下**空的、root:root 0700** 的种子：任何被构建期 hermes UID（基础镜像默认 10000，非 0）写入过的树都会在生产 `HERMES_UID=1000` 下被拒绝。两项 smoke 因此统一走私有目录 `/tmp/image-smoke-home/runtime`，构建末尾重建种子并用 `stat` 自证 `0:0 700` 且目录为空。基座若改动该路径，构建会带诊断信息明确失败，而不是由 root 删除未知目录；改这一行时必须保留固定值断言、符号链接拒绝、空目录校验和末尾自证。
 
 ### 4. 启用 Actions
 
