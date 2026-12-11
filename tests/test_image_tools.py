@@ -128,22 +128,25 @@ class ImageToolTests(unittest.TestCase):
         self.assertIn("export XDG_RUNTIME_DIR=/tmp/image-smoke-home/runtime", run)
         export_at = run.index("export XDG_RUNTIME_DIR=")
         self.assertLess(export_at, run.index("--check-hermes"))
-        self.assertLess(export_at, run.index("test_pm_tool_staging_live.py"))
+        pm, = [block for block in dockerfile.split("\nRUN ") if "/tmp/test_pm_tool_staging_live.py &&" in block]
+        self.assertEqual(pm.count("export XDG_RUNTIME_DIR="), 1)
+        self.assertLess(pm.index("export XDG_RUNTIME_DIR=/tmp/image-smoke-home/runtime"),
+                        pm.index("/tmp/test_pm_tool_staging_live.py"))
         # Leave an empty root-owned seed for stage2 to adopt after remapping.
-        self.assertIn('test ! -L "$runtime_dir"', run)
-        self.assertIn('rm -rf "$runtime_dir"', run)
-        self.assertIn('install -d -o root -g root -m 0700 "$runtime_dir"', run)
-        self.assertIn('test -z "$(ls -A "$runtime_dir")"', run)
-        self.assertIn('= "0:0 700"', run)
+        self.assertIn('test ! -L "$runtime_dir"', pm)
+        self.assertIn('rm -rf "$runtime_dir"', pm)
+        self.assertIn('install -d -o root -g root -m 0700 "$runtime_dir"', pm)
+        self.assertIn('test -z "$(ls -A "$runtime_dir")"', pm)
+        self.assertIn('= "0:0 700"', pm)
         self.assertIn("0:0 700", dockerfile.rstrip().splitlines()[-1],
                       "ownership assertion must be the image's final step")
         # Verify before deleting, so "pin then reset" stays executable.
-        self.assertLess(run.index('test "${XDG_RUNTIME_DIR:-}" = "$runtime_dir"'),
-                        run.index('rm -rf "$runtime_dir"'))
+        self.assertLess(pm.index('test "${XDG_RUNTIME_DIR:-}" = "$runtime_dir"'),
+                        pm.index('rm -rf "$runtime_dir"'))
         # No failure swallowing anywhere in the block (|| true, ; :, ...).
         # Note: ':' is non-word, so it needs no trailing \b (which never
         # matches after it); 'true' must not swallow 'truthy' style words.
-        self.assertNotRegex(run, r"(\|\||;)\s*(?:true\b|:)")
+        self.assertNotRegex(run + pm, r"(\|\||;)\s*(?:true\b|:)")
 
     def test_dockerfile_installs_npm_commands_into_stable_runtime_path(self):
         dockerfile = (ROOT / "Dockerfile").read_text()
@@ -155,6 +158,11 @@ class ImageToolTests(unittest.TestCase):
         self.assertIn("image_browser.py", dockerfile)
         self.assertIn("readlink -f /usr/local/bin/hermes-chromium > /etc/hermes/chromium-executable-path", dockerfile)
         self.assertIn("RUN --network=none cd /opt/hermes", dockerfile)
+        smoke_step, pm_step = dockerfile.split("RUN --network=none cd /opt/hermes", 1)[1].split("\nRUN ", 1)
+        self.assertIn("/tmp/verify_image_dependencies.py --check-hermes", smoke_step)
+        self.assertNotIn("/tmp/test_pm_tool_staging_live.py", smoke_step)
+        self.assertTrue(pm_step.startswith("cd /opt/hermes"))
+        self.assertIn("/tmp/test_pm_tool_staging_live.py &&", pm_step)
         self.assertIn("unset BU_CDP_URL BU_CDP_WS BROWSER_CDP_URL", dockerfile)
         self.assertIn("cloud_provider: local\\n' > /tmp/image-smoke-home/config.yaml", dockerfile)
         workflows = ROOT / ".github/workflows"

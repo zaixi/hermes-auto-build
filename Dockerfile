@@ -68,9 +68,6 @@ RUN npm install -g --prefix /usr/local --allow-scripts=@larksuite/cli @larksuite
 # Fail the build before publication if imports, native Silk, XLSX or fonts fail.
 COPY scripts/verify_image_dependencies.py scripts/install_image_dependencies.py /tmp/
 COPY tests/test_pm_tool_staging_live.py /tmp/
-# stage_tools locks both stores. Keep the image store root-owned; prepare only
-# node as root in a separate seed, then hand that disposable store to hermes.
-#
 # XDG contract: the base ships ENV XDG_RUNTIME_DIR=/tmp/hermes-runtime and
 # stage2 only adopts a directory owned by root or the remapped hermes UID. A
 # build-UID-owned tree therefore survives into production and is not writable
@@ -81,9 +78,6 @@ RUN --network=none cd /opt/hermes && \
     runtime_dir=/tmp/hermes-runtime && \
     test "${XDG_RUNTIME_DIR:-}" = "$runtime_dir" || \
         { echo "base moved XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-unset}; update the pin in this Dockerfile" >&2; exit 1; } && \
-    /opt/hermes/pm-runtime/bin/python -c \
-        "from pathlib import Path; from pm import stage_tools; from pm.store import current_target; stage_tools(['node'], source_store=Path('/opt/hermes/tools'), out=Path('/tmp/image-tool-seed'), target=current_target())" && \
-    chown -R hermes /tmp/image-tool-seed && \
     mkdir -p /tmp/image-smoke-home/runtime && \
     printf 'browser:\n  cloud_provider: local\n' > /tmp/image-smoke-home/config.yaml && \
     chown -R hermes /tmp/image-smoke-home && \
@@ -91,7 +85,19 @@ RUN --network=none cd /opt/hermes && \
     export XDG_RUNTIME_DIR=/tmp/image-smoke-home/runtime && \
     cd / && HERMES_HOME=/tmp/image-smoke-home HOME=/tmp/image-smoke-home \
         /command/s6-setuidgid hermes /opt/hermes/.venv/bin/python \
-        /tmp/verify_image_dependencies.py --check-hermes && \
+        /tmp/verify_image_dependencies.py --check-hermes
+
+# This separate PM test includes a real pnpm fetch. Keep networking enabled
+# here, not in the browser smoke above. Seed only node as root, then hand
+# that disposable store to hermes without mutating the baked tools.
+RUN cd /opt/hermes && \
+    runtime_dir=/tmp/hermes-runtime && \
+    test "${XDG_RUNTIME_DIR:-}" = "$runtime_dir" && \
+    /opt/hermes/pm-runtime/bin/python -c \
+        "from pathlib import Path; from pm import stage_tools; from pm.store import current_target; stage_tools(['node'], source_store=Path('/opt/hermes/tools'), out=Path('/tmp/image-tool-seed'), target=current_target())" && \
+    chown -R hermes /tmp/image-tool-seed && \
+    export XDG_RUNTIME_DIR=/tmp/image-smoke-home/runtime && \
+    cd / && \
     HERMES_TOOL_SOURCE=/opt/hermes \
         HERMES_TOOL_PM_PYTHON=/opt/hermes/pm-runtime/bin/python \
         HERMES_TOOL_SEED_STORE=/tmp/image-tool-seed \
