@@ -148,9 +148,15 @@ class ImageToolTests(unittest.TestCase):
     def test_dockerfile_installs_npm_commands_into_stable_runtime_path(self):
         dockerfile = (ROOT / "Dockerfile").read_text()
         self.assertIn("npm install -g --prefix /usr/local", dockerfile)
-        self.assertNotIn("agent-browser install", dockerfile)
-        self.assertIn("AGENT_BROWSER_EXECUTABLE_PATH=/usr/local/bin/hermes-chromium", dockerfile)
+        npm_line, = [line for line in dockerfile.splitlines() if line.startswith("RUN npm install ")]
+        self.assertIn("--allow-scripts=@larksuite/cli @larksuite/cli", npm_line)
+        self.assertNotIn("agent-browser", npm_line)
+        self.assertNotIn("AGENT_BROWSER_EXECUTABLE_PATH", dockerfile)
         self.assertIn("image_browser.py", dockerfile)
+        self.assertIn("readlink -f /usr/local/bin/hermes-chromium > /etc/hermes/chromium-executable-path", dockerfile)
+        self.assertIn("RUN --network=none cd /opt/hermes", dockerfile)
+        self.assertIn("unset BU_CDP_URL BU_CDP_WS BROWSER_CDP_URL", dockerfile)
+        self.assertIn("cloud_provider: local\\n' > /tmp/image-smoke-home/config.yaml", dockerfile)
         workflows = ROOT / ".github/workflows"
         image_builds = [workflows / name for name in ("build.yml", "build-candidate.yml")
                         if (workflows / name).is_file()]
@@ -164,9 +170,7 @@ class ImageToolTests(unittest.TestCase):
         self.assertIn("def verify_cli_tools", smoke)
         self.assertIn('"agent-browser"', smoke)
         self.assertIn('"lark-cli"', smoke)
-        self.assertIn('"--session"', smoke)
-        self.assertIn('"get", "title"', smoke)
-        self.assertIn('"close"', smoke)
+        self.assertIn("verify_browser()", smoke)
         self.assertIn('"-lc"', smoke)
         self.assertIn('"-c"', smoke)
         self.assertIn('command -v hermes', smoke)
@@ -181,40 +185,38 @@ class ImageToolTests(unittest.TestCase):
             spec.loader.exec_module(module)
             return module
 
-    def test_smoke_reuses_session_and_closes_on_success_or_failure(self):
+    def test_browser_smoke_requires_success_and_exact_page_title(self):
         smoke = self.smoke_adapter()
-        for failure in (None, "open", "get", "wrong-title"):
-            with self.subTest(failure=failure):
-                calls = []
+        for ok, payload in (
+            (True, '{"success":true,"output":"hermes-image-smoke\\n"}'),
+            (False, '{"success":false,"output":"hermes-image-smoke\\n"}'),
+            (False, '{"success":true,"output":"wrong-hermes-image-smoke"}'),
+        ):
+            with self.subTest(payload=payload), patch.object(smoke, "import_module") as importer:
+                module = importer.return_value
+                module.browser_exec.return_value = payload
+                if ok:
+                    smoke.verify_browser()
+                else:
+                    with self.assertRaisesRegex(RuntimeError, "browser_exec smoke"):
+                        smoke.verify_browser()
+                module.stop_harness_daemons.assert_called_once_with()
+                code, = module.browser_exec.call_args.args
+                self.assertIn("new_tab(", code)
+                self.assertIn("document.title", code)
+                self.assertFalse(module.browser_exec.call_args.kwargs.get("local", False))
 
-                def run(command, **kwargs):
-                    calls.append(command)
-                    if "--session" in command:
-                        if failure in ("open", "get") and command[5] == failure:
-                            raise subprocess.CalledProcessError(1, command)
-                        title = "wrong" if failure == "wrong-title" else "hermes-image-smoke"
-                        return subprocess.CompletedProcess(command, 0, stdout=title)
-                    return subprocess.CompletedProcess(command, 0)
-
-                with patch.object(smoke.shutil, "which", return_value="/usr/local/bin/cli"), \
-                        patch.object(smoke.os, "access", return_value=True), \
-                        patch.dict(os.environ, {"AGENT_BROWSER_EXECUTABLE_PATH": "/image/chrome"}), \
-                        patch.object(smoke.subprocess, "run", side_effect=run):
-                    if failure:
-                        with self.assertRaises((subprocess.CalledProcessError, RuntimeError)):
-                            smoke.verify_cli_tools()
-                    else:
-                        smoke.verify_cli_tools()
-                browser_calls = [command for command in calls if "--session" in command]
-                self.assertEqual(browser_calls[-1][5:], ["close"])
-                self.assertEqual(len({tuple(command[:5]) for command in browser_calls}), 1)
-                self.assertEqual(browser_calls[0][3:5], ["--args", "--no-sandbox"])
-                self.assertIn(["/image/chrome", "--version"], calls)
-                self.assertTrue(any(command[:2] == ["/bin/sh", "-lc"] for command in calls))
+    def test_smoke_rejects_legacy_cli_even_if_lark_is_installed(self):
+        smoke = self.smoke_adapter()
+        with patch.object(smoke.shutil, "which", side_effect=lambda name: f"/usr/local/bin/{name}"), \
+                patch.object(smoke.subprocess, "run"):
+            with self.assertRaisesRegex(RuntimeError, "Unexpected legacy CLI"):
+                smoke.verify_cli_tools()
 
     def test_smoke_rejects_missing_cli_before_launching_browser(self):
         smoke = self.smoke_adapter()
         with patch.object(smoke.shutil, "which", return_value=None), \
+                patch.object(smoke.Path, "exists", return_value=False), \
                 patch.object(smoke.subprocess, "run") as run:
             with self.assertRaisesRegex(RuntimeError, "Missing runtime CLI"):
                 smoke.verify_cli_tools()

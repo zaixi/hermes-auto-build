@@ -22,6 +22,10 @@ RUN apt-get update && \
         apt-get install -y --no-install-recommends chromium; \
     fi && \
     python3 /tmp/image_browser.py --link /usr/local/bin/hermes-chromium && \
+    if [ ! -e /etc/hermes/chromium-executable-path ]; then \
+        install -d /etc/hermes && \
+        readlink -f /usr/local/bin/hermes-chromium > /etc/hermes/chromium-executable-path; \
+    fi && \
     rm /tmp/image_browser.py && \
     apt-get clean && \
     rm -rf /var/lib/apt/lists/*
@@ -56,11 +60,9 @@ RUN /opt/hermes/.venv/bin/python /tmp/image-regression/scripts/ensure_sealed_run
     rm -rf /tmp/image-regression
 
 # A PM-managed npm may default to a versioned global prefix outside PATH.
-# Keep downstream CLIs in /usr/local/bin, without modifying PM's Node store.
-# Both old and new bases reuse their existing Chromium; no second download.
-ENV AGENT_BROWSER_EXECUTABLE_PATH=/usr/local/bin/hermes-chromium
-RUN npm install -g --prefix /usr/local --allow-scripts=@larksuite/cli,agent-browser agent-browser @larksuite/cli && \
-    agent-browser --version && lark-cli --version && \
+# Keep the Feishu CLI in /usr/local/bin, without modifying PM's Node store.
+RUN npm install -g --prefix /usr/local --allow-scripts=@larksuite/cli @larksuite/cli && \
+    lark-cli --version && \
     rm -rf /tmp/* /root/.npm /root/.cache /tmp/.npm
 
 # Fail the build before publication if imports, native Silk, XLSX or fonts fail.
@@ -71,11 +73,11 @@ COPY tests/test_pm_tool_staging_live.py /tmp/
 #
 # XDG contract: the base ships ENV XDG_RUNTIME_DIR=/tmp/hermes-runtime and
 # stage2 only adopts a directory owned by root or the remapped hermes UID. A
-# build-UID-owned tree therefore survives into production, where PUID 1000
-# cannot open agent-browser's socket dir. Pin the expected base value (a base
+# build-UID-owned tree therefore survives into production and is not writable
+# by a different runtime UID. Pin the expected base value (a base
 # that moves it must fail this build, never be silently deleted as root),
 # keep both smokes on a private XDG dir, then leave an empty root-owned seed.
-RUN cd /opt/hermes && \
+RUN --network=none cd /opt/hermes && \
     runtime_dir=/tmp/hermes-runtime && \
     test "${XDG_RUNTIME_DIR:-}" = "$runtime_dir" || \
         { echo "base moved XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-unset}; update the pin in this Dockerfile" >&2; exit 1; } && \
@@ -83,7 +85,9 @@ RUN cd /opt/hermes && \
         "from pathlib import Path; from pm import stage_tools; from pm.store import current_target; stage_tools(['node'], source_store=Path('/opt/hermes/tools'), out=Path('/tmp/image-tool-seed'), target=current_target())" && \
     chown -R hermes /tmp/image-tool-seed && \
     mkdir -p /tmp/image-smoke-home/runtime && \
+    printf 'browser:\n  cloud_provider: local\n' > /tmp/image-smoke-home/config.yaml && \
     chown -R hermes /tmp/image-smoke-home && \
+    unset BU_CDP_URL BU_CDP_WS BROWSER_CDP_URL && \
     export XDG_RUNTIME_DIR=/tmp/image-smoke-home/runtime && \
     cd / && HERMES_HOME=/tmp/image-smoke-home HOME=/tmp/image-smoke-home \
         /command/s6-setuidgid hermes /opt/hermes/.venv/bin/python \
