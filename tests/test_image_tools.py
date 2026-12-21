@@ -1,5 +1,6 @@
 """Offline regressions for browser markers and npm command visibility."""
 import importlib.util
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -195,11 +196,17 @@ class ImageToolTests(unittest.TestCase):
 
     def test_browser_smoke_requires_success_and_exact_page_title(self):
         smoke = self.smoke_adapter()
-        for ok, payload in (
-            (True, '{"success":true,"output":"hermes-image-smoke\\n"}'),
-            (False, '{"success":false,"output":"hermes-image-smoke\\n"}'),
-            (False, '{"success":true,"output":"wrong-hermes-image-smoke"}'),
+        notice = "new_tab: 641A6B4753F3E35DD65AE5602B7F5C31 data:text/html,%3Ctitle%3Ehermes-image-smoke%3C/title%3E\n"
+        for ok, success, exit_code, output in (
+            (True, True, 0, "hermes-image-smoke\n"),
+            (True, True, 0, notice + "hermes-image-smoke\n"),
+            (False, False, 0, "hermes-image-smoke\n"),
+            (False, True, 1, "hermes-image-smoke\n"),
+            (False, True, 0, notice),
+            (False, True, 0, notice + "wrong-hermes-image-smoke\n"),
+            (False, True, 0, "hermes-image-smoke\nwrong-title\n"),
         ):
+            payload = json.dumps(dict(success=success, exit_code=exit_code, output=output))
             with self.subTest(payload=payload), patch.object(smoke, "import_module") as importer:
                 module = importer.return_value
                 module.browser_exec.return_value = payload

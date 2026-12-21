@@ -37,7 +37,10 @@ def verify_browser() -> None:
     code = 'new_tab("data:text/html,%3Ctitle%3Ehermes-image-smoke%3C/title%3E")\nprint(js("document.title"))'
     try:
         result = json.loads(browser.browser_exec(code, timeout_s=60))
-        if result.get("success") is not True or result.get("output", "").strip() != "hermes-image-smoke":
+        # Navigation can print progress before the final document.title result.
+        lines = result["output"].rstrip().splitlines() if isinstance(result.get("output"), str) else []
+        if (result.get("success") is not True or result.get("exit_code") != 0
+                or not lines or lines[-1] != "hermes-image-smoke"):
             raise RuntimeError(f"browser_exec smoke failed: {result!r}")
     finally:
         browser.stop_harness_daemons()
