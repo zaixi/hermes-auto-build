@@ -30,21 +30,46 @@ NEW = '''        try:
             problems["venv"] = str(exc)
 '''
 
+# v1.0.8 can reuse a verdict calculated for the launch's plugin union. This is
+# still useful for an extended runtime or checkout, but not for a shipped base.
+OLD_WITH_VERDICT = OLD.replace(
+    "if not venv_is_current():",
+    "if not (venv_is_current() if venv_current is None else venv_current):",
+)
+NEW_WITH_VERDICT = NEW.replace(
+    '            runtime_selection = Facts(paths.runtime_facts_path(), strict=True).get("venv")\n'
+    '            base_only = runtime_selection is None and _is_sealed(paths.repo_root())\n'
+    '            inputs = {"plugins": Members([])} if base_only else {}\n'
+    '            if not venv_is_current(**inputs):',
+    '            base_only = (_is_sealed(paths.repo_root()) and\n'
+    '                         Facts(paths.runtime_facts_path(), strict=True).get("venv") is None)\n'
+    '            if base_only:\n'
+    '                current = venv_is_current(plugins=Members([]))\n'
+    '            else:\n'
+    '                current = venv_is_current() if venv_current is None else venv_current\n'
+    '            if not current:',
+)
+AUDITED_DRIFT_BLOCKS = ((OLD, NEW), (OLD_WITH_VERDICT, NEW_WITH_VERDICT))
+
 
 def patch_source(source: str) -> str:
     """Recognize only the audited drift block; upstream changes require review."""
-    if source.count(NEW) == 1 and OLD not in source:
-        return source
-    if source.count(OLD) != 1 or NEW in source:
+    start = source.find("\ndef drift(")
+    end = source.find("\ndef check(", start + 1)
+    if start < 0 or end < 0 or "from pm.plugin_inputs import" not in source:
         raise ValueError("Unknown PM drift implementation; review upstream before building")
-    start = source.index("def drift(")
-    end = source.index("\ndef check(", start)
     block = source[start:end]
-    if block.count(OLD) != 1 or "from pm.plugin_inputs import" not in source:
-        raise ValueError("Expected audited PM drift and typed member inputs")
-    result = source[:start] + block.replace(OLD, NEW, 1) + source[end:]
-    compile(result, "pm/install.py", "exec")
-    return result
+    known = sum(source.count(marker) for pair in AUDITED_DRIFT_BLOCKS for marker in pair)
+    if known != 1:
+        raise ValueError("Unknown PM drift implementation; review upstream before building")
+    for before, after in AUDITED_DRIFT_BLOCKS:
+        if after in block:
+            return source
+        if before in block:
+            result = source[:start] + block.replace(before, after, 1) + source[end:]
+            compile(result, "pm/install.py", "exec")
+            return result
+    raise ValueError("Unknown PM drift implementation; review upstream before building")
 
 
 def main() -> int:

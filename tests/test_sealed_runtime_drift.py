@@ -86,6 +86,28 @@ class SealedRuntimeDriftTests(unittest.TestCase):
         (self.plugin / "pyproject.toml").write_text('[project]\nname="changed"\nversion="2"\n')
         self.assertIsNone(self.verdict())
 
+    def test_sealed_base_drift_does_not_use_a_plugin_union_verdict(self):
+        from inspect import signature
+
+        # On releases that can supply a launch verdict, it describes the plugin
+        # union, not the shipped venv. A real change to the image lock still
+        # invalidates the shipped selection, even with a positive launch verdict.
+        supports_verdict = "venv_current" in signature(self.engine.drift).parameters
+        args = {"venv_current": False} if supports_verdict else {}
+        self.assertNotIn("venv", self.engine.drift(**args))
+        (self.root / "uv.lock").write_text("version = 2\n")
+        args = {"venv_current": True} if supports_verdict else {}
+        self.assertIn("venv", self.engine.drift(**args))
+
+    def test_checkout_can_reuse_launch_currency_without_rereading_facts(self):
+        from inspect import signature
+
+        (self.root / ".git").mkdir()
+        self.runtime.write_text("not json")
+        self.assertIn("venv", self.engine.drift())
+        if "venv_current" in signature(self.engine.drift).parameters:
+            self.assertNotIn("venv", self.engine.drift(venv_current=True))
+
     def test_explicit_currency_probe_still_requires_plugin_union(self):
         self.assertFalse(self.engine.venv_is_current())
 

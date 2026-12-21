@@ -187,7 +187,8 @@ class ActualUpstreamGateTests(unittest.TestCase):
         self.adapter = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(self.adapter)
         unchanged = self.original
-        self.original = self.original.replace(self.adapter.NEW.encode(), self.adapter.OLD.encode())
+        for before, after in self.adapter.AUDITED_DRIFT_BLOCKS:
+            self.original = self.original.replace(after.encode(), before.encode())
         self.target.write_bytes(self.original)
         def assert_upstream_unchanged():
             self.assertEqual((SOURCE / "pm/install.py").read_bytes(), unchanged)
@@ -207,9 +208,13 @@ class ActualUpstreamGateTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("compatibility patch skipped", result.stdout)
 
+    def reformat_drift(self, source):
+        old = 'problems["venv"] = "out of sync with uv.lock"'
+        self.assertEqual(source.count(old), 1)
+        return source.replace(old, 'problems["venv"]  = "out of sync with uv.lock"')
+
     def test_different_fixed_source_passes_without_rewrite(self):
-        fixed = self.adapter.patch_source(self.original.decode()).replace(
-            "venv_is_current(**inputs)", "venv_is_current( **inputs )")
+        fixed = self.reformat_drift(self.adapter.patch_source(self.original.decode()))
         with self.assertRaises(ValueError):
             self.adapter.patch_source(fixed)
         self.target.write_text(fixed)
@@ -219,7 +224,7 @@ class ActualUpstreamGateTests(unittest.TestCase):
         self.assertEqual(self.target.read_text(), fixed)
 
     def test_unknown_broken_source_fails_without_rewrite(self):
-        broken = self.original.decode().replace("if not venv_is_current():", "if not venv_is_current( ):")
+        broken = self.reformat_drift(self.original.decode())
         self.target.write_text(broken)
         result = self.run_gate()
         self.assertNotEqual(result.returncode, 0)
